@@ -7,6 +7,7 @@ import QuestionComponent from "./QuestionComponent";
 import { Card, CardContent } from "@/components/ui/card";
 import { Brain, BookOpen, Trophy, Sparkles } from "lucide-react";
 import { motion } from "framer-motion";
+import LadderVisualization from "./LadderVisualization";
 
 const Quiz: React.FC = () => {
   const [currentQuestions, setCurrentQuestions] = useState<Question[]>([]);
@@ -21,9 +22,6 @@ const Quiz: React.FC = () => {
     null
   );
   const [isLoading, setIsLoading] = useState(false);
-  const [allSelectedOptions, setAllSelectedOptions] = useState<
-    SelectedOption[]
-  >([]);
 
   useEffect(() => {
     // Load initial questions
@@ -50,7 +48,6 @@ const Quiz: React.FC = () => {
   const handleNext = async (selectedOptions: SelectedOption[]) => {
     const score = calculateScore(selectedOptions);
     setTotalScore(score);
-    setAllSelectedOptions(selectedOptions);
 
     try {
       if (email) {
@@ -71,30 +68,31 @@ const Quiz: React.FC = () => {
     selectedOptions: SelectedOption[],
     configQuestions?: Question[]
   ) => {
-    const combinedOptions = [...allSelectedOptions, ...selectedOptions];
+    const score = calculateScore(selectedOptions);
+    setTotalScore(score);
 
-    // Determine recommended course
     let course = { name: "", url: "" };
-    if (totalScore < 85)
-      course = {
-        name: "Power BI Essentials",
-        url: "https://powerbitraining.com.au/power-bi-basic-training-course/",
-      };
-    else if (totalScore < 120)
-      course = {
-        name: "Power BI Report Design",
-        url: "https://powerbitraining.com.au/power-bi-report-design-course/",
-      };
-    else if (totalScore < 150)
-      course = {
-        name: "Power BI Advanced",
-        url: "https://powerbitraining.com.au/power-bi-advanced-training-course/",
-      };
-    else
+    if (score >= 150) {
       course = {
         name: "Power BI DAX Essentials",
         url: "https://powerbitraining.com.au/dax-course/",
       };
+    } else if (score >= 120) {
+      course = {
+        name: "Power BI Advanced",
+        url: "https://powerbitraining.com.au/power-bi-advanced-training-course/",
+      };
+    } else if (score >= 85) {
+      course = {
+        name: "Power BI Report Design",
+        url: "https://powerbitraining.com.au/power-bi-report-design-course/",
+      };
+    } else {
+      course = {
+        name: "Power BI Essentials",
+        url: "https://powerbitraining.com.au/power-bi-basic-training-course/",
+      };
+    }
 
     setRecommendedCourse(course);
 
@@ -104,26 +102,48 @@ const Quiz: React.FC = () => {
         configQuestions = await fetch("/config.json").then((res) => res.json());
       }
 
-      // Format answers string
-      const answersString = combinedOptions
-        .map((option) => {
-          const questionId = parseInt(option.name.split("-")[1]);
-          const questions = [...configQuestions!, ...currentQuestions];
-          const question = questions.find((q: Question) => q.id === questionId);
+      const questionLookup = new Map<number, Question>();
+      const mergedQuestions = [...(configQuestions ?? []), ...currentQuestions];
+      mergedQuestions.forEach((question) => {
+        if (!questionLookup.has(question.id)) {
+          questionLookup.set(question.id, question);
+        }
+      });
 
-          if (!question) return ""; // Skip if question not found
+      const mergedSelections = new Map<number, number[]>();
+      selectedOptions.forEach((option) => {
+        const questionId = parseInt(option.name.split("-")[1]);
+        const optionId = parseInt(option.value);
+        const existing = mergedSelections.get(questionId) || [];
+        if (!existing.includes(optionId)) {
+          mergedSelections.set(questionId, [...existing, optionId]);
+        }
+      });
 
-          const selectedOption = question.options.find(
-            (opt) => opt.id === parseInt(option.value)
-          );
-          const allOptions = question.options
-            .filter((opt) => opt.id !== parseInt(option.value))
-            .map((option) => option.text)
-            .join(", ");
+      const answers = Array.from(mergedSelections.entries()).map(
+        ([questionId, optionIds]) => {
+          const question = questionLookup.get(questionId);
+          const selectedOptionText =
+            question?.options
+              .filter((opt) => optionIds.includes(opt.id))
+              .map((opt) => opt.text) || [];
 
-          return `For "${question.question}", they selected: "${selectedOption?.text}". Other options are ${allOptions}.`;
-        })
-        .filter((str) => str !== "")
+          return {
+            questionId,
+            question: question?.question ?? `Question ${questionId}`,
+            selectedOptionIds: optionIds,
+            selectedOptionText,
+          };
+        }
+      );
+
+      const answersText = answers
+        .map(
+          ({ question, selectedOptionText }) =>
+            `For "${question}", they selected: "${selectedOptionText.join(
+              ", "
+            )}".`
+        )
         .join("\n");
 
       setIsLoading(true);
@@ -133,9 +153,11 @@ const Quiz: React.FC = () => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          score: totalScore,
+          score,
           course: course,
-          answers: answersString,
+          answersText,
+          answers,
+          email,
         }),
       });
 
@@ -162,13 +184,12 @@ const Quiz: React.FC = () => {
     setRecommendedCourse({ name: "", url: "" });
     setAiResponse("");
     setTotalScore(0);
-    setAllSelectedOptions([]);
     setShowEmail(false);
     setEmail("");
   };
 
   return (
-    <div className="max-w-3xl mx-auto w-full px-4 sm:px-6">
+    <div className="max-w-6xl mx-auto w-full px-4 sm:px-6">
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -217,64 +238,32 @@ const Quiz: React.FC = () => {
           </>
         )}
       </motion.div>
-
       {recommendedCourse.name ? (
         <motion.div
-          className="space-y-6 sm:space-y-8 max-w-2xl mx-auto"
+          className="space-y-6 sm:space-y-8 max-w-6xl mx-auto"
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.2 }}
-        >
-          {!isLoading && (
-            <div className="relative group">
-              <div className="absolute -inset-1 bg-gradient-to-r from-yellow-400 via-yellow-200 to-yellow-400 rounded-2xl blur-lg opacity-40 group-hover:opacity-75 transition-all duration-1000"></div>
-              <Card className="relative overflow-hidden bg-gradient-to-br from-white to-[#F1C714]/5 border-none shadow-xl">
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-yellow-100/30 to-transparent animate-shimmer"></div>
-                <div className="px-4 sm:px-8 py-6 sm:py-10 relative">
-                  <div className="flex flex-col items-center space-y-6">
-                    <div className="relative">
-                      <div className="absolute -inset-1 rounded-full bg-gradient-to-r from-[#F1C714]/20 to-[#F1C714]/40 blur transition-opacity duration-1000 ease-in-out opacity-75 animate-glow"></div>
-                      <div className="relative bg-white rounded-full p-4 shadow-lg">
-                        <BookOpen className="h-8 w-8 text-[#F1C714]" />
-                      </div>
-                    </div>
-
-                    <div className="text-center space-y-3">
-                      <h3 className="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-yellow-600 to-yellow-800 animate-gradient-x transition-all duration-500">
-                        {recommendedCourse.name}
-                      </h3>
-                      <p className="text-gray-600 max-w-2xl">
-                        Based on your responses, we've selected the perfect
-                        course to help you advance your Power BI skills.
-                      </p>
-                    </div>
-
-                    <div className="flex gap-4">
-                      <button
-                        onClick={() =>
-                          window.open(recommendedCourse.url, "_blank")
-                        }
-                        className="relative group/btn bg-[#F1C714] hover:bg-[#F1C714]/90 text-black font-semibold px-8 py-3 rounded-full 
-                        shadow-lg transform transition-all duration-300 hover:scale-105 flex items-center space-x-2 overflow-hidden"
-                      >
-                        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/20 to-transparent animate-shimmer"></div>
-                        <span className="relative">Start Learning</span>
-                        <Trophy className="h-5 w-5 relative" />
-                      </button>
-                      <button
-                        onClick={handleStartAgain}
-                        className="relative group/btn bg-white hover:bg-gray-50 text-gray-800 font-semibold px-8 py-3 rounded-full 
-                        shadow-lg transform transition-all duration-300 hover:scale-105 flex items-center space-x-2 border border-gray-200"
-                      >
-                        <span className="relative">Start Again</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </div>
+        >          {!isLoading && (
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ delay: 0.3 }}
+              className="max-w-5xl mx-auto"
+            >
+              <div className="relative group">
+                <div className="absolute -inset-1 bg-gradient-to-r from-yellow-400 via-yellow-200 to-yellow-400 rounded-3xl blur-lg opacity-40 group-hover:opacity-75 transition-all duration-1000"></div>
+                <Card className="relative overflow-hidden border-none shadow-2xl rounded-2xl">
+                  <div className="absolute inset-0 bg-gradient-to-r from-transparent via-yellow-100/20 to-transparent animate-shimmer"></div>
+                  <LadderVisualization
+                    recommendedCourse={recommendedCourse}
+                    onStartLearning={() => window.open(recommendedCourse.url, "_blank")}
+                    onStartAgain={handleStartAgain}
+                  />
+                </Card>
+              </div>
+            </motion.div>
           )}
-
           <Card className="border-none shadow-xl bg-white">
             <CardContent className="p-4 sm:p-8">
               {isLoading ? (
@@ -297,6 +286,12 @@ const Quiz: React.FC = () => {
                               Current Skills Assessment
                             </h2>
                             <p>{aiResponse.currentSkills}</p>
+                          </section>
+                          <section>
+                            <h2 className="text-2xl font-semibold text-gray-800">
+                              Your Position on the Learning Ladder
+                            </h2>
+                            <p>{aiResponse.ladderPositionDescription}</p>
                           </section>
                           <section>
                             <h2 className="text-2xl font-semibold text-gray-800">
